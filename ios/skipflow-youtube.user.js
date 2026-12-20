@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.2.2
+// @version      1.2.3
 // @description  Speed up, mute and auto-skip YouTube ads, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
@@ -1227,52 +1227,4 @@ try {
 })();
 
 } catch (e) { window.__sfErrors.push('mobile: ' + (e && e.message)); }
-try {
-/* 診断表示（原因調査用）：画面下に、スクリプトの状態を小さく表示する */
-(function () {
-  'use strict';
-  const errs = window.__sfErrors = window.__sfErrors || [];
-  window.addEventListener('error', (e) => errs.push('error: ' + (e.message || e.error)));
-  window.addEventListener('unhandledrejection', (e) => errs.push('promise: ' + (e.reason && e.reason.message || e.reason)));
-  const CMS = globalThis.CMS;
-  let ticks = 0;
-  try { if (CMS && CMS.run) CMS.run(() => { ticks++; }); } catch (e) { errs.push('run: ' + e.message); }
-
-  const box = document.createElement('div');
-  box.id = 'skipflow-debug';
-  box.style.cssText = 'all:initial;position:fixed;left:4px;right:4px;bottom:4px;z-index:2147483647;' +
-    'background:rgba(0,0,0,.8);color:#7CFC7C;font:11px/1.35 ui-monospace,Menlo,monospace;padding:6px 8px;' +
-    'border-radius:8px;white-space:pre-wrap;word-break:break-all;pointer-events:none;max-height:40vh;overflow:hidden';
-
-  function line() {
-    const p = document.querySelector('#movie_player');
-    const p2 = document.querySelector('.html5-video-player');
-    const vids = [...document.querySelectorAll('video')];
-    const player = p || p2;
-    const v = player && (player.querySelector('video.html5-main-video') || player.querySelector('video'));
-    const r = v && v.getBoundingClientRect();
-    const host = document.getElementById('skipflow-mobile');
-    const pill = host && host.shadowRoot && host.shadowRoot.querySelector('.pill');
-    let S = null;
-    try { S = CMS && CMS.settings && CMS.settings(); } catch (e) { /* noop */ }
-    return [
-      'SkipFlow 診断 ' + (CMS ? 'CMS=OK' : 'CMS=なし') + ' ticks=' + ticks + ' lang=' + (CMS && CMS.lang),
-      'host=' + location.host + ' path=' + location.pathname,
-      '#movie_player=' + (p ? 'あり' : 'なし') + ' .html5-video-player=' + (p2 ? 'あり' : 'なし') + ' video数=' + vids.length,
-      'video=' + (v ? 'あり ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' top=' + Math.round(r.top) + ' rate=' + v.playbackRate : 'なし') +
-        (vids[0] && !v ? ' 別video=' + (vids[0].className || '(class無)') + ' 親=' + (vids[0].parentElement && vids[0].parentElement.className || '').slice(0, 40) : ''),
-      'ボタン=' + (host ? (host.isConnected ? '配置済' : '未配置') : 'なし') + (pill ? ' display=' + (pill.style.display || '表示') + ' top=' + pill.style.top + ' left=' + pill.style.left : ''),
-      '設定=' + (S ? 'enabled=' + S.enabled + ' speed=' + S.speed.enabled + ' yt=' + S.youtube.enabled : 'なし'),
-      'エラー=' + (errs.length ? errs.slice(-3).join(' | ') : 'なし')
-    ].join('\n');
-  }
-  setInterval(() => {
-    try {
-      if (box.parentNode !== document.documentElement) document.documentElement.appendChild(box);
-      box.textContent = line();
-    } catch (e) { box.textContent = 'SkipFlow 診断エラー: ' + e.message; }
-  }, 1000);
-})();
-
-} catch (e) { window.__sfErrors.push('debug: ' + (e && e.message)); }
 })();
