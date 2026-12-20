@@ -32,3 +32,24 @@ https://dalong-dev.github.io/skipflow-tv/tv.apk
 - 各動画サービスの公式アプリではありません。各サービスとは無関係です。
 - Netflix / Prime Video は画質が制限されたり、再生できない場合があります。
 - 自己責任でご利用ください。
+---
+
+# iPhone（Safari）で YouTube を使う
+
+Safari の拡張機能「Userscripts」を使って、iPhone の Safari で見る YouTube に SkipFlow を入れられます
+（広告の倍速・ミュート・自動スキップ、SponsorBlock、好みの速度の維持）。Netflix / Prime Video は iPhone のブラウザでは再生できないため対象外です。
+
+## 入れ方
+1. App Store で「**Userscripts**」（無料）をインストール
+2. iPhone の 設定 → アプリ → Safari → 拡張機能 → Userscripts をオンにし、「すべての Web サイト」を許可
+3. Safari で次の URL を開く
+   ```
+   https://dalong-dev.github.io/skipflow-tv/ios/skipflow-youtube.user.js
+   ```
+4. アドレスバーの「ぁあ」（または拡張機能アイコン）→ Userscripts → 「**インストール**」を押す
+5. YouTube（m.youtube.com）を開き直すと、動画の右上に「− 1.0x ＋ ⚙」のボタンが出ます
+
+## 使い方
+- 「−」「＋」：再生速度を変更（次の動画でも同じ速度を維持）
+- 「⚙」：設定（広告の倍速・ミュート、SponsorBlock のカテゴリ、通知、表示言語など）
+- 動画を全画面にした iPhone 標準のプレーヤーでは、ボタンは表示されません
