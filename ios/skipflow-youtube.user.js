@@ -1,14 +1,13 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.2.1
-// @description  YouTube 縺ｮ蠎・相繧貞埼溘・繝溘Η繝ｼ繝医・閾ｪ蜍輔せ繧ｭ繝・・縺励∝･ｽ縺ｿ縺ｮ蜀咲函騾溷ｺｦ繧偵く繝ｼ繝励＠縺ｾ縺呻ｼ・ponsorBlock 蟇ｾ蠢懶ｼ峨・// @match        https://m.youtube.com/*
-// @match        https://www.youtube.com/*
+// @version      1.2.2
+// @description  Speed up, mute and auto-skip YouTube ads, keep your playback speed, SponsorBlock.
+// @match        *://*.youtube.com/*
+// @match        *://youtube.com/*
+// @include      *://m.youtube.com/*
 // @run-at       document-end
-// @inject-into  content
 // @grant        GM.xmlHttpRequest
-// @connect      sponsor.ajay.app
-// @updateURL    https://dalong-dev.github.io/skipflow-tv/ios/skipflow-youtube.user.js
 // @downloadURL  https://dalong-dev.github.io/skipflow-tv/ios/skipflow-youtube.user.js
 // ==/UserScript==
 (function () {
