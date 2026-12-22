@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.2.3
+// @version      1.2.5
 // @description  Speed up, mute and auto-skip YouTube ads, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
@@ -250,6 +250,8 @@ try {
     '動画上のバナー広告を閉じる': 'Close banner ads on the video',
     '広告の最後まで一気にシークする（強力・非推奨）': 'Seek straight to the end of ads (aggressive, not recommended)',
     'YouTube 側の広告ブロック検知に引っかかる可能性があります。': "May trigger YouTube's ad-block detection.",
+    'YouTube の広告ブロック検知（「広告ブロッカーは YouTube の利用規約に違反しています」）が表示されることがあるため、初期設定はオフです。':
+      'Off by default because it can trigger YouTube\'s "Ad blockers violate YouTube\'s Terms of Service" warning.',
     '広告が終わった後の再生速度': 'Speed after ads',
     '広告前の速度に戻す': 'Restore the speed before the ad', '指定した速度にする': 'Use a fixed speed',
     '指定速度': 'Fixed speed',
@@ -349,7 +351,7 @@ try {
   'use strict';
 
   const DEFAULTS = {
-    version: 1,
+    version: 3,
     enabled: true,
     ui: {
       toast: true,               // 画面上に通知を出す
@@ -377,11 +379,11 @@ try {
     youtube: {
       enabled: true,
       ads: {
-        speedUp: true,           // 広告を倍速再生
-        speed: 16,               // 倍率（Chrome の上限は 16）
+        speedUp: false,          // 広告を倍速再生（YouTube の広告ブロック検知に引っかかるため初期はオフ）
+        speed: 2,                // 倍率（Chrome の上限は 16）
         mute: true,              // 広告中ミュート
         clickSkip: true,         // 「スキップ」ボタンを自動クリック
-        skipDelaySec: 0,         // スキップまでの待ち時間
+        skipDelaySec: 2,         // スキップボタンが出てから押すまでの待ち時間（秒）
         seekToEnd: false,        // 広告の末尾へシーク（強力だが検知されやすい）
         closeOverlay: true       // バナー広告を閉じる
       },
@@ -467,6 +469,17 @@ try {
   async function load() {
     const { settings } = await chrome.storage.sync.get('settings');
     const s = merge(DEFAULTS, settings || {});
+    // 設定の版が古い場合の移行（v1 → v2：YouTube の広告倍速は検知されやすいのでオフに戻す）
+    if (settings && settings.version !== undefined && settings.version < 2) {
+      s.youtube.ads.speedUp = false;
+      s.youtube.ads.seekToEnd = false;
+      if (s.youtube.ads.speed > 2) s.youtube.ads.speed = 2;
+    }
+    // v2 以前 → v3：YouTube のスキップボタンは出てから2秒待って押す
+    if (settings && settings.version !== undefined && settings.version < 3) {
+      if (s.youtube.ads.skipDelaySec < 2) s.youtube.ads.skipDelaySec = 2;
+    }
+    s.version = DEFAULTS.version;
     if (g.CMS.setLang) g.CMS.setLang(s.ui.language);
     return s;
   }
