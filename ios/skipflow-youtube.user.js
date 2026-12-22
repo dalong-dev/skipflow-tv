@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.2.5
+// @version      1.2.6
 // @description  Speed up, mute and auto-skip YouTube ads, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
@@ -657,13 +657,15 @@ try {
   /* ---------- ボタンを（必要なら遅延付きで）クリック ---------- */
   const clickState = new WeakMap();      // el -> {state, at, tries}
   const cancelledUntil = {};             // `${service}:${category}` -> 時刻
+  const pendingKeys = {};                // 待ち時間中の種類（ボタンが作り直されても待ちを最初からやり直さない）
 
   CMS.trySkip = (el, o) => {
-    // o: { service, category, label, delaySec, video: () => HTMLVideoElement }
+    // o: { service, category, label, delaySec, video: () => HTMLVideoElement, find: () => 今のボタン }
     if (!CMS.visible(el)) return false;
     const key = `${o.service}:${o.category}`;
     const now = Date.now();
     if (cancelledUntil[key] && cancelledUntil[key] > now) return false;
+    if (pendingKeys[key]) return false;
     const st = clickState.get(el);
     if (st) {
       if (st.state === 'pending') return false;
@@ -671,7 +673,12 @@ try {
     }
 
     const doClick = () => {
-      if (!el.isConnected) return;
+      if (!el.isConnected || !CMS.visible(el)) {
+        // 待っている間にボタンが作り直された場合は、今表示されているボタンを探し直して押す
+        const cur = o.find ? o.find() : null;
+        if (!cur) return;
+        el = cur;
+      }
       const prev = clickState.get(el);
       const tries = prev && prev.tries ? prev.tries : 0;
       const v = o.video ? o.video() : null;
@@ -695,6 +702,7 @@ try {
     const delay = Math.max(0, (o.delaySec || 0) * 1000);
     if (delay > 0) {
       clickState.set(el, { state: 'pending', at: now, tries: 0 });
+      pendingKeys[key] = true;
       let timer = null;
       const t = CMS.toast(CMS.t('{0}秒後に{1}します', o.delaySec, CMS.t(o.label)), {
         force: true,
@@ -703,6 +711,7 @@ try {
           label: CMS.t('キャンセル'),
           onClick: () => {
             clearTimeout(timer);
+            delete pendingKeys[key];
             cancelledUntil[key] = Date.now() + 60000;  // 1分間は同じ種類を再スキップしない
             clickState.set(el, { state: 'done', at: Date.now(), tries: 99 });
             CMS.toast(CMS.t('スキップを取り消しました'), { force: true });
@@ -711,6 +720,7 @@ try {
       });
       timer = setTimeout(() => {
         t.remove();
+        delete pendingKeys[key];
         const c = clickState.get(el);
         if (c && c.state === 'pending') { clickState.delete(el); doClick(); }
       }, delay);
@@ -1054,9 +1064,13 @@ try {
         video.currentTime = video.duration - 0.1;
       }
       if (s.ads.clickSkip) {
-        const btns = new Set([...CMS.visibleAll(SKIP_SEL, player), ...CMS.buttonsByText(player, S.keywords.adSkip)]);
-        for (const el of btns) {
-          CMS.trySkip(el, { service: 'youtube', category: 'adSkip', label: '広告をスキップ', delaySec: s.ads.skipDelaySec, video: () => video });
+        const findSkip = () => {
+          const p = document.querySelector('#movie_player') || player;
+          return CMS.visibleAll(SKIP_SEL, p)[0] || CMS.buttonsByText(p, S.keywords.adSkip)[0] || null;
+        };
+        const el = findSkip();
+        if (el) {
+          CMS.trySkip(el, { service: 'youtube', category: 'adSkip', label: '広告をスキップ', delaySec: s.ads.skipDelaySec, video: () => video, find: findSkip });
         }
       }
     }
