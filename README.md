@@ -37,7 +37,7 @@ https://dalong-dev.github.io/skipflow-tv/tv.apk
 # iPhone（Safari）で YouTube を使う
 
 Safari の拡張機能「Userscripts」を使って、iPhone の Safari で見る YouTube に SkipFlow を入れられます
-（広告の倍速・ミュート・自動スキップ、SponsorBlock、好みの速度の維持）。Netflix / Prime Video は iPhone のブラウザでは再生できないため対象外です。
+（広告のミュート・スキップ可能のお知らせ、SponsorBlock、好みの速度の維持）。Netflix / Prime Video は iPhone のブラウザでは再生できないため対象外です。
 
 ## 入れ方
 1. App Store で「**Userscripts**」（無料）をインストール
