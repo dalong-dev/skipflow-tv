@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.2.9
-// @description  Speed up and mute YouTube ads, press the Skip button, keep your playback speed, SponsorBlock.
+// @version      1.3.0
+// @description  Speed up and mute YouTube ads, reload when Skip appears and resume, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
 // @include      *://m.youtube.com/*
@@ -244,6 +244,12 @@ try {
     '広告の再生速度': 'Ad playback speed',
     '倍': 'x',
     '広告中はミュート': 'Mute during ads',
+    'スキップが出たら画面を更新して、広告の前の位置から再生する': 'When Skip appears, reload the page and resume from before the ad',
+    '広告が続くときは5回まで更新し、その後は早送りにします。全画面で見ていたときは、更新後も全画面に戻します（Esc で終了）。オンの間は、下の自動で押す機能は使いません。':
+      'Reloads up to 5 times while ads keep appearing, then falls back to speeding them up. Full screen is restored after reloading (Esc to exit). While this is on, the automatic press below is not used.',
+    '全画面を続けています（Esc で終了）': 'Staying in full screen (Esc to exit)',
+    '広告の前の位置から再生します': 'Resuming from before the ad',
+    '広告が続くため、早送りに切り替えます': 'Ads keep coming, so switching to fast playback',
     '「スキップ」ボタンを自動で押す': 'Press the "Skip" button automatically',
     'スキップするまでの待ち時間': 'Delay before skipping',
     '秒': 's',
@@ -359,7 +365,7 @@ try {
   'use strict';
 
   const DEFAULTS = {
-    version: 5,
+    version: 10,
     enabled: true,
     ui: {
       toast: true,               // 画面上に通知を出す
@@ -390,8 +396,9 @@ try {
         speedUp: true,           // 広告を倍速再生
         speed: 16,               // 倍率（Chrome の上限は 16）
         mute: true,              // 広告中ミュート
-        clickSkip: true,         // 「スキップ」ボタンを自動クリック（YouTube に拒否されることがある）
-        skipDelaySec: 2,         // スキップボタンが出てから押すまでの待ち時間（秒）
+        reloadOnSkip: true,      // スキップが出たら画面を更新し、広告前の位置から再生（オンの間は clickSkip を使わない）
+        clickSkip: false,        // 「スキップ」ボタンを自動クリック（YouTube に拒否されることがある）
+        skipDelaySec: 1.5,       // スキップボタンが出てから押すまでの待ち時間（秒）
         seekToEnd: false,        // 広告の末尾へシーク（強力だが検知されやすい）
         closeOverlay: true       // バナー広告を閉じる
       },
@@ -477,12 +484,22 @@ try {
   async function load() {
     const { settings } = await chrome.storage.sync.get('settings');
     const s = merge(DEFAULTS, settings || {});
-    // v5 より前の設定：YouTube の広告は16倍速で流し、スキップボタンは2秒待って押す（以後は利用者の変更を尊重）
+    // v5 より前の設定：YouTube の広告は16倍速で流し、スキップボタンは1.5秒待って押す（以後は利用者の変更を尊重）
     if (settings && !(settings.version >= 5)) {
       s.youtube.ads.speedUp = true;
       s.youtube.ads.speed = 16;
       s.youtube.ads.clickSkip = true;
-      s.youtube.ads.skipDelaySec = 2;
+      s.youtube.ads.skipDelaySec = 1.5;
+    } else if (settings && s.youtube.ads.skipDelaySec === { 5: 2, 6: 0.5, 7: 1 }[settings.version]) {
+      s.youtube.ads.skipDelaySec = 1.5;   // 前の初期値（2秒 / 0.5秒 / 1秒）のままなら1.5秒にする
+    }
+    // v10 より前の設定：スキップは押さず、出たら画面を更新する。それまでは16倍速で流す
+    // （共通ファイル。iPhone 版を作り直すときは、自動で押す設定もオフになる点に注意）
+    if (settings && !(settings.version >= 10)) {
+      s.youtube.ads.speedUp = true;
+      s.youtube.ads.speed = 16;
+      s.youtube.ads.clickSkip = false;
+      s.youtube.ads.reloadOnSkip = true;
     }
     s.version = DEFAULTS.version;
     if (g.CMS.setLang) g.CMS.setLang(s.ui.language);
@@ -545,6 +562,7 @@ try {
   let ready = false;
 
   CMS.settings = () => settings;
+  CMS.ready = () => ready;
   CMS.alive = () => {
     try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
   };
@@ -715,7 +733,7 @@ try {
       clickState.set(el, { state: 'pending', at: now, tries: 0 });
       pendingKeys[key] = true;
       let timer = null;
-      const t = CMS.toast(CMS.t('{0}秒後に{1}します', o.delaySec, CMS.t(o.label)), {
+      const t = delay < 1000 ? { remove() {} } : CMS.toast(CMS.t('{0}秒後に{1}します', o.delaySec, CMS.t(o.label)), {
         force: true,
         duration: delay,
         action: {
@@ -969,7 +987,7 @@ try {
 
 } catch (e) { window.__sfErrors.push('core: ' + (e && e.message)); }
 try {
-/* iPhone 版専用（PC 版は cm-skipper/src/sites/youtube.js）。YouTube：広告の倍速・ミュート・スキップ、バナー広告、一時停止確認、SponsorBlock */
+/* YouTube：広告の倍速・ミュート・スキップ、バナー広告、一時停止確認、SponsorBlock */
 (function () {
   'use strict';
   const CMS = globalThis.CMS;
@@ -991,8 +1009,7 @@ try {
     outro: 'エンドカード', preview: '予告 / あらすじ', music_offtopic: '音楽以外の部分', filler: '余談'
   };
 
-  const SKIP_WAIT_MS = 500;                // ボタンが見えてから押すまでの待ち時間
-  const newSkip = () => ({ tries: 0, since: 0, seenAt: 0, clickedAt: 0, src: '' });
+  const newSkip = () => ({ tries: 0, seenAt: 0 });
   let skip = newSkip();                    // 今の広告で自動スキップを試した状況
   let lastSeekSrc = null;
   let sb = { videoId: null, catKey: '', segments: [], skipped: new Set() };
@@ -1051,27 +1068,198 @@ try {
     }
   }
 
+  /* ---------- スキップが出たら画面を更新し、広告前の位置から再生する ---------- */
+  const RELOAD_KEY = 'skipflow_reload';
+  const RELOAD_MAX = 5;                    // 続けて更新する上限。超えたら早送りだけにする
+  const readReload = () => {
+    try {
+      const r = JSON.parse(sessionStorage.getItem(RELOAD_KEY));
+      return r && r.vid === videoId() && Date.now() - r.at < 120000 ? r : null;
+    } catch (e) { return null; }
+  };
+  const writeReload = (r) => {
+    try {
+      if (r) sessionStorage.setItem(RELOAD_KEY, JSON.stringify(r)); else sessionStorage.removeItem(RELOAD_KEY);
+      return true;
+    } catch (e) { return false; }
+  };
+  CMS.reloadPage = () => location.reload();
+  let reloading = false, gaveUp = null;
+  let pos = { vid: null, src: '', t: 0, prev: 0 };   // 本編の再生位置（prev は1つ前の記録）
+  let mainSince = 0;
+
+  function trackMain(video) {
+    const vid = videoId(), t = video.currentTime, src = video.currentSrc;
+    if (!vid) return;
+    if (pos.vid !== vid) {
+      // 次の動画へ移った直後は、前の動画の位置がまだ残っていることがある
+      if (pos.vid && src === pos.src && t >= 5) return;
+      pos = { vid, src, t, prev: t };
+      mainSince = Date.now();
+    } else {
+      pos = { vid, src, t, prev: pos.t };
+    }
+    const r = readReload();
+    if (!r) return;
+    if (r.t != null) {                     // 更新後：広告前の位置へ戻す
+      if (!isFinite(video.duration) || !(video.duration > 0) || video.readyState < 1) return;
+      if (r.t < video.duration - 1 && Math.abs(t - r.t) > 2) {
+        video.currentTime = r.t;
+        pos.t = pos.prev = r.t;
+        CMS.toast(CMS.t('広告の前の位置から再生します'));
+      }
+      writeReload({ ...r, t: null, at: Date.now() });
+      mainSince = Date.now();
+    } else if (Date.now() - mainSince > 20000) writeReload(null);   // 本編が続いたので回数を数え直す
+  }
+
+  /* ---------- 全画面で見ていたら、画面の更新後も全画面に戻す ----------
+     ページからの全画面は人の操作が必要なので、ウィンドウを全画面にして、動画をその中いっぱいに広げる */
+  const FILL_KEY = 'skipflow_fill';
+  const readFill = () => { try { return JSON.parse(sessionStorage.getItem(FILL_KEY)); } catch (e) { return null; } };
+  const writeFill = (o) => {
+    try { if (o) sessionStorage.setItem(FILL_KEY, JSON.stringify(o)); else sessionStorage.removeItem(FILL_KEY); } catch (e) { /* noop */ }
+  };
+  const fill = { on: false, checked: false, wasFull: false };
+  const askFullscreen = (on, prev) => {
+    try { return Promise.resolve(chrome.runtime.sendMessage({ type: 'fullscreen', on, prev })).catch(() => null); }
+    catch (e) { return Promise.resolve(null); }
+  };
+
+  function enterFill() {
+    if (fill.on) return;
+    fill.on = true;
+    fill.wasFull = false;
+    fill.retried = false;
+    fill.at = Date.now();
+    if (!fill.style) {
+      fill.style = document.createElement('style');
+      fill.style.textContent = 'html.skipflow-fill,html.skipflow-fill body{overflow:hidden!important}' +
+        'html.skipflow-fill body{visibility:hidden!important}html.skipflow-fill #movie_player{visibility:visible!important}html.skipflow-fill tp-yt-app-drawer{display:none!important}' +   // 動画以外を隠す
+        'html.skipflow-fill #movie_player{position:fixed!important;left:0!important;top:0!important;' +
+        'width:100vw!important;height:100vh!important;z-index:2147483000!important;background:#000!important}';
+      document.head.append(fill.style);
+    }
+    document.documentElement.classList.add('skipflow-fill');
+    window.dispatchEvent(new Event('resize'));
+    askFullscreen(true).then((res) => {
+      if (!fill.on || !res || !res.ok) return;
+      const saved = readFill() || {};
+      if (!saved.prev) writeFill({ prev: res.prev });   // 続けて更新したときは最初の状態を残す
+    });
+    CMS.toast(CMS.t('全画面を続けています（Esc で終了）'));
+  }
+
+  function exitFill() {
+    if (!fill.on) return;
+    fill.on = false;
+    const saved = readFill() || {};
+    writeFill(null);
+    document.documentElement.classList.remove('skipflow-fill');
+    askFullscreen(false, saved.prev);
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  function tickFill() {
+    if (!fill.checked) {
+      fill.checked = true;
+      if (readFill()) { if (location.pathname === '/watch') enterFill(); else writeFill(null); }
+    }
+    if (!fill.on) return;
+    if (location.pathname !== '/watch') { exitFill(); return; }
+    // F11 などでウィンドウの全画面が解除されたら、動画も元の大きさに戻す
+    const full = window.outerHeight >= screen.height - 1;
+    if (full) fill.wasFull = true;
+    else if (fill.wasFull) exitFill();
+    else if (!fill.retried && Date.now() - fill.at > 1500) { fill.retried = true; askFullscreen(true); }   // 全画面の解除と重なって効かなかった場合
+  }
+
+  const stopAndExit = (e) => { e.preventDefault(); e.stopImmediatePropagation(); exitFill(); };
+  window.addEventListener('keydown', (e) => {
+    if (!fill.on || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const t = e.composedPath()[0];
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (e.key === 'Escape' || (e.key || '').toLowerCase() === 'f') stopAndExit(e);
+  }, true);
+  window.addEventListener('click', (e) => {
+    if (fill.on && e.target.closest && e.target.closest('.ytp-fullscreen-button')) stopAndExit(e);
+  }, true);
+  window.addEventListener('dblclick', (e) => {
+    if (fill.on && e.target.closest && e.target.closest('#movie_player video, #movie_player .html5-video-container')) stopAndExit(e);
+  }, true);
+
+  function reloadForAd() {
+    const vid = videoId();
+    if (!vid || location.pathname !== '/watch') return false;
+    const r = readReload();
+    const count = r ? r.count : 0;
+    if (count >= RELOAD_MAX) {
+      if (gaveUp !== vid) { gaveUp = vid; CMS.toast(CMS.t('広告が続くため、早送りに切り替えます')); }
+      return false;
+    }
+    const t = r && r.t != null ? r.t : (pos.vid === vid && pos.prev >= 3 ? pos.prev : null);
+    if (!writeReload({ vid, t, count: count + 1, at: Date.now() })) return false;   // 位置を残せないなら更新しない
+    if (false) writeFill({});
+    reloading = true;
+    speeder.exit();                        // 音と速度を元に戻してから更新する
+    CMS.reloadPage();
+    return true;
+  }
+
+  // 応援チャンネルの設定があるのにチャンネル名がまだ出ていない間は判断を待つ
+  const channelKnown = (list) => !list.length || !!document.querySelector(
+    'ytd-watch-metadata ytd-channel-name a, ytd-video-owner-renderer ytd-channel-name a, #owner ytd-channel-name a');
+
+  /* ---------- 広告の始まり・終わりにすぐ反応する（定期チェックを待たない） ---------- */
+  const isAdNow = (S, player) => player.classList.contains('ad-showing') ||
+    player.classList.contains('ad-interrupting') || CMS.anyVisible(S.customSelectors.youtube.adIndicator);
+
+  function applyAdSpeed(S, player, video, isAd) {
+    const s = S.youtube;
+    if (isAd && !isWhitelisted(s.whitelistChannels)) {
+      if (s.ads.speedUp || s.ads.mute) speeder.enter(video, s.ads.speedUp ? s.ads.speed : null, s.ads.mute, s.restore);
+    } else if (!isAd) speeder.exit();
+  }
+
+  let burst = { at: 0, n: 0 };
+  function onPlayerEvent() {
+    if (!CMS.alive() || !CMS.ready() || reloading) return;
+    const S = CMS.settings();
+    if (!S.enabled || !S.youtube.enabled) return;
+    const player = getPlayer(), video = getVideo(player);
+    if (!player || !video) return;
+    const now = Date.now();                // サイトと速度を取り合って処理が止まらなくなるのを防ぐ（残りは定期チェックが直す）
+    if (now - burst.at > 1000) burst = { at: now, n: 0 };
+    if (++burst.n > 20) return;
+    applyAdSpeed(S, player, video, isAdNow(S, player));
+  }
+  const inPlayer = (e) => { const p = getPlayer(); if (p && p.contains(e.target)) onPlayerEvent(); };
+  for (const ev of ['loadstart', 'loadedmetadata', 'playing', 'ratechange']) document.addEventListener(ev, inPlayer, true);
+  const classWatch = new MutationObserver(onPlayerEvent);
+  let watchedPlayer = null;
+
   CMS.run((S) => {
+    if (reloading) return;
+    if (!S.enabled || !S.youtube.enabled) exitFill(); else if (getPlayer()) tickFill();
     const s = S.youtube;
     if (!S.enabled || !s.enabled) { speeder.exit(); return; }
     const player = getPlayer();
     const video = getVideo(player);
     if (!player || !video) return;
+    if (watchedPlayer !== player) {
+      watchedPlayer = player;
+      classWatch.disconnect();
+      classWatch.observe(player, { attributes: true, attributeFilter: ['class'] });
+    }
 
     const custom = S.customSelectors.youtube;
-    const isAd = player.classList.contains('ad-showing') ||
-      player.classList.contains('ad-interrupting') ||
-      CMS.anyVisible(custom.adIndicator);
+    const isAd = isAdNow(S, player);
     const allowed = isAd && !isWhitelisted(s.whitelistChannels);
     speed.tick(S, video, isAd);
 
-    if (allowed && (s.ads.speedUp || s.ads.mute)) {
-      speeder.enter(video, s.ads.speedUp ? s.ads.speed : null, s.ads.mute, s.restore);
-    } else if (!isAd) {
-      speeder.exit();
-    }
+    applyAdSpeed(S, player, video, isAd);
 
-    if (!isAd) skip = newSkip();
+    if (!isAd) { skip = newSkip(); if (s.ads.reloadOnSkip) trackMain(video); }
 
     if (allowed) {
       if (s.ads.seekToEnd && isFinite(video.duration) && video.duration > 0 &&
@@ -1079,7 +1267,7 @@ try {
         lastSeekSrc = video.src;
         video.currentTime = video.duration - 0.1;
       }
-      if (s.ads.clickSkip) {
+      if (s.ads.reloadOnSkip || s.ads.clickSkip) {
         const find = () => {
           const p = getPlayer();
           if (!p || !(p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting') || CMS.anyVisible(custom.adIndicator))) return [];
@@ -1087,18 +1275,16 @@ try {
         };
         const el = find()[0];
         const now = Date.now();
-        if (skip.src !== video.currentSrc) { skip = newSkip(); skip.src = video.currentSrc; }  // 次の広告に変わった
         if (el) {
-          if (!skip.since) skip.since = now;
           skip.seenAt = now;
-          // 1つの広告で3回まで。2.5秒以上あけて試す
-          if (now - skip.since >= SKIP_WAIT_MS && skip.tries < 3 && now - skip.clickedAt >= 2500) {
-            if (CMS.trySkip(el, { service: 'youtube', category: 'adSkip', label: '広告をスキップ', video: () => video, find, verify: () => !find().length })) {
+          if (s.ads.reloadOnSkip) {
+            if (channelKnown(s.whitelistChannels) && reloadForAd()) return;
+          } else if (skip.tries < 2) {              // 1つの広告で2回まで。拒否されても延々と繰り返さない
+            if (CMS.trySkip(el, { service: 'youtube', category: 'adSkip', label: '広告をスキップ', delaySec: 0.5, video: () => video, find, verify: () => !find().length })) {
               skip.tries++;
-              skip.clickedAt = now;
             }
           }
-        } else if (now - skip.seenAt > 1000) { skip = newSkip(); skip.src = video.currentSrc; }
+        } else if (now - skip.seenAt > 1000) skip = newSkip();
       }
     }
 
@@ -1263,6 +1449,7 @@ try {
       check('youtube.ads.speedUp', '広告を倍速で再生する'),
       choose('youtube.ads.speed', '広告の再生速度', [[2, '2x'], [4, '4x'], [8, '8x'], [16, '16x']], true),
       check('youtube.ads.mute', '広告中はミュート'),
+      check('youtube.ads.reloadOnSkip', 'スキップが出たら画面を更新して、広告の前の位置から再生する'),
       check('youtube.ads.clickSkip', '「スキップ」ボタンを自動で押す'),
       el('h3', null, t('再生速度')),
       check('speed.remember', '好みの速度を記憶して維持'),
