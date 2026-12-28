@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.3.3
+// @version      1.3.2
 // @description  Speed up and mute YouTube ads, reload the video when Skip appears and resume, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
 // @include      *://m.youtube.com/*
 // @run-at       document-end
-// @grant        GM.xmlHttpRequest
+// @grant        none
+// @inject-into  auto
 // @downloadURL  https://dalong-dev.github.io/skipflow-tv/ios/skipflow-youtube.user.js
 // ==/UserScript==
 (function () {
@@ -1411,49 +1412,34 @@ try {
   window.addEventListener('resize', update, { passive: true });
 
   /* ---------- スキップが出たら、ページは更新せず動画だけ読み込み直す ----------
-     ページを更新すると、iPhone の Safari は人がタップするまで音を出せなくなる。
-     プレーヤーへの直接の命令は YouTube の設定（CSP）で使えないので、同じ動画の「○秒から」のリンクをページ内で開く */
-  const HOLD_MS = 4000;                    // 読み込み直しが終わるまで次を始めない（終わりを確認できたら短くする）
-  const isAdOn = () => !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
-  let hold = 0, startedAt = 0, oldSrc = '', soundUntil = 0, soundOk = 0, touchedAt = 0;
-  for (const ev of ['touchend', 'click']) window.addEventListener(ev, (e) => { if (e.isTrusted) touchedAt = Date.now(); }, { capture: true, passive: true });
-
-  CMS.canReload = () => Date.now() > hold && location.pathname === '/watch' && !!new URL(location.href).searchParams.get('v');
+     ページを更新すると、iPhone の Safari は人がタップするまで音を出せなくなるため */
+  const HOLD_MS = 4000;                    // 読み込み直しが終わるまで次を始めない
+  let hold = 0, soundUntil = 0, soundOk = 0;
+  const playerApi = () => {
+    const p = document.querySelector('#movie_player');
+    return p && typeof p.loadVideoById === 'function' ? p : null;
+  };
+  // 使えないとき（読み込み中・命令が使えない環境）は何もせず、16倍速だけで流す
+  CMS.canReload = () => Date.now() > hold && !!playerApi();
   CMS.reloadPage = () => {
-    const v = getVideo();
-    startedAt = Date.now();
-    hold = startedAt + HOLD_MS;
-    oldSrc = v ? v.currentSrc : '';
-    soundUntil = v && !v.muted ? startedAt + 10000 : 0;
-    soundOk = 0;
-    const url = new URL(location.href);    // 再生リストなどの指定は残す
+    const p = playerApi(), v = getVideo();
+    if (!p) return;
+    hold = Date.now() + HOLD_MS;
+    soundUntil = v && !v.muted ? Date.now() + 8000 : 0;
+    const url = new URL(location.href), vid = url.searchParams.get('v');
     let t = null;
     try { t = JSON.parse(sessionStorage.getItem('skipflow_reload')).t; } catch (e) { /* noop */ }
-    if (t != null) { url.searchParams.set('t', `${Math.floor(t)}s`); url.searchParams.delete('start'); }
-    const a = document.createElement('a');
-    a.href = url.pathname + url.search;
-    a.style.display = 'none';
-    document.body.append(a);
-    a.click();
-    a.remove();
+    if (t == null) t = parseInt(url.searchParams.get('t') || url.searchParams.get('start') || '', 10);
+    if (Number.isFinite(t) && t > 0) p.loadVideoById(vid, t); else p.loadVideoById(vid);
   };
-
+  // 読み込み直す前に音が出ていたのに消えたときだけ戻す
   CMS.run(() => {
-    const now = Date.now(), v = getVideo();
-    if (!v) return;
-    if (hold > now && v.currentSrc && v.currentSrc !== oldSrc) hold = Math.min(hold, now + 800);
-    // 読み込み直す前に音が出ていたら、広告が終わったところで音ありに戻っているか確かめる
     if (!soundUntil) return;
-    if (now > soundUntil) { soundUntil = 0; return; }
-    if (now < startedAt + 1000 || isAdOn()) { soundOk = 0; return; }
-    if (touchedAt > startedAt) { soundUntil = 0; return; }           // 利用者が操作したら任せる
+    if (Date.now() > soundUntil) { soundUntil = 0; return; }
+    const v = getVideo();
+    if (!v || Date.now() < hold - HOLD_MS + 1000 || document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting')) { soundOk = 0; return; }
     if (v.muted) { v.muted = false; soundOk = 0; }
-    if (v.paused) {
-      soundOk = 0;
-      // 音ありの再生を Safari に止められたら、止まったままにせず消音で続ける
-      const p = v.play();
-      if (p && p.catch) p.catch((e) => { if (e && e.name === 'NotAllowedError') { soundUntil = 0; v.muted = true; v.play().catch(() => {}); } });
-    } else if (!v.muted && ++soundOk >= 5) soundUntil = 0;           // 音が出たのを確認できたら終わり
+    else if (++soundOk >= 5) soundUntil = 0;   // 音が出たのを確認できたら終わり（その後の消音は利用者の操作）
   });
   /* ---------- 設定パネル ---------- */
   let sheet = null;
