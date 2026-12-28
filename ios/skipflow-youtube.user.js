@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.3.0
-// @description  Speed up and mute YouTube ads, reload when Skip appears and resume, keep your playback speed, SponsorBlock.
+// @version      1.3.2
+// @description  Speed up and mute YouTube ads, reload the video when Skip appears and resume, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
 // @include      *://m.youtube.com/*
 // @run-at       document-end
-// @grant        GM.xmlHttpRequest
+// @grant        none
+// @inject-into  auto
 // @downloadURL  https://dalong-dev.github.io/skipflow-tv/ios/skipflow-youtube.user.js
 // ==/UserScript==
 (function () {
@@ -1200,7 +1201,7 @@ try {
     const t = r && r.t != null ? r.t : (pos.vid === vid && pos.prev >= 3 ? pos.prev : null);
     if (!writeReload({ vid, t, count: count + 1, at: Date.now() })) return false;   // 位置を残せないなら更新しない
     if (false) writeFill({});
-    reloading = true;
+    reloading = false;
     speeder.exit();                        // 音と速度を元に戻してから更新する
     CMS.reloadPage();
     return true;
@@ -1278,7 +1279,7 @@ try {
         if (el) {
           skip.seenAt = now;
           if (s.ads.reloadOnSkip) {
-            if (channelKnown(s.whitelistChannels) && reloadForAd()) return;
+            if (CMS.canReload() && channelKnown(s.whitelistChannels) && reloadForAd()) return;
           } else if (skip.tries < 2) {              // 1つの広告で2回まで。拒否されても延々と繰り返さない
             if (CMS.trySkip(el, { service: 'youtube', category: 'adSkip', label: '広告をスキップ', delaySec: 0.5, video: () => video, find, verify: () => !find().length })) {
               skip.tries++;
@@ -1410,6 +1411,36 @@ try {
   window.addEventListener('scroll', update, { passive: true, capture: true });
   window.addEventListener('resize', update, { passive: true });
 
+  /* ---------- スキップが出たら、ページは更新せず動画だけ読み込み直す ----------
+     ページを更新すると、iPhone の Safari は人がタップするまで音を出せなくなるため */
+  const HOLD_MS = 4000;                    // 読み込み直しが終わるまで次を始めない
+  let hold = 0, soundUntil = 0, soundOk = 0;
+  const playerApi = () => {
+    const p = document.querySelector('#movie_player');
+    return p && typeof p.loadVideoById === 'function' ? p : null;
+  };
+  // 使えないとき（読み込み中・命令が使えない環境）は何もせず、16倍速だけで流す
+  CMS.canReload = () => Date.now() > hold && !!playerApi();
+  CMS.reloadPage = () => {
+    const p = playerApi(), v = getVideo();
+    if (!p) return;
+    hold = Date.now() + HOLD_MS;
+    soundUntil = v && !v.muted ? Date.now() + 8000 : 0;
+    const url = new URL(location.href), vid = url.searchParams.get('v');
+    let t = null;
+    try { t = JSON.parse(sessionStorage.getItem('skipflow_reload')).t; } catch (e) { /* noop */ }
+    if (t == null) t = parseInt(url.searchParams.get('t') || url.searchParams.get('start') || '', 10);
+    if (Number.isFinite(t) && t > 0) p.loadVideoById(vid, t); else p.loadVideoById(vid);
+  };
+  // 読み込み直す前に音が出ていたのに消えたときだけ戻す
+  CMS.run(() => {
+    if (!soundUntil) return;
+    if (Date.now() > soundUntil) { soundUntil = 0; return; }
+    const v = getVideo();
+    if (!v || Date.now() < hold - HOLD_MS + 1000 || document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting')) { soundOk = 0; return; }
+    if (v.muted) { v.muted = false; soundOk = 0; }
+    else if (++soundOk >= 5) soundUntil = 0;   // 音が出たのを確認できたら終わり（その後の消音は利用者の操作）
+  });
   /* ---------- 設定パネル ---------- */
   let sheet = null;
   async function openPanel() {
@@ -1449,7 +1480,7 @@ try {
       check('youtube.ads.speedUp', '広告を倍速で再生する'),
       choose('youtube.ads.speed', '広告の再生速度', [[2, '2x'], [4, '4x'], [8, '8x'], [16, '16x']], true),
       check('youtube.ads.mute', '広告中はミュート'),
-      check('youtube.ads.reloadOnSkip', 'スキップが出たら画面を更新して、広告の前の位置から再生する'),
+      check('youtube.ads.reloadOnSkip', 'スキップが出たら動画を読み込み直して、広告の前の位置から再生する'),
       check('youtube.ads.clickSkip', '「スキップ」ボタンを自動で押す'),
       el('h3', null, t('再生速度')),
       check('speed.remember', '好みの速度を記憶して維持'),
