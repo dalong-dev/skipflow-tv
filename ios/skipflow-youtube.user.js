@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SkipFlow for YouTube (iPhone)
 // @namespace    https://github.com/dalong-dev/skipflow-tv
-// @version      1.2.8
-// @description  Mute YouTube ads, highlight the Skip button, keep your playback speed, SponsorBlock.
+// @version      1.2.9
+// @description  Speed up and mute YouTube ads, press the Skip button, keep your playback speed, SponsorBlock.
 // @match        *://*.youtube.com/*
 // @match        *://youtube.com/*
 // @include      *://m.youtube.com/*
@@ -255,6 +255,8 @@ try {
     '広告をスキップできます。ボタンを押してください': 'You can skip this ad now. Press the button.',
     '広告をスキップできます（Enter キー）': 'You can skip this ad (press Enter)',
     '広告をスキップできます（決定ボタン）': 'You can skip this ad (press OK)',
+    'YouTube に拒否されてスキップできないことや、警告が出ることがあります。警告が出たらオフにしてください。':
+      'YouTube may reject the click or show a warning. Turn this off if you see the warning.',
     'スキップできるようになったら知らせる': 'Tell me when an ad can be skipped',
     'YouTube は拡張機能による自動クリックを受け付けないため、ボタンは自分で押してください（PC は Enter キー、テレビは決定ボタン）。':
       'YouTube does not accept clicks made by extensions, so please press the button yourself (Enter on PC, OK on TV).',
@@ -357,7 +359,7 @@ try {
   'use strict';
 
   const DEFAULTS = {
-    version: 3,
+    version: 5,
     enabled: true,
     ui: {
       toast: true,               // 画面上に通知を出す
@@ -385,10 +387,11 @@ try {
     youtube: {
       enabled: true,
       ads: {
-        speedUp: false,          // 広告を倍速再生（YouTube の広告ブロック検知に引っかかるため初期はオフ）
-        speed: 2,                // 倍率（Chrome の上限は 16）
+        speedUp: true,           // 広告を倍速再生
+        speed: 16,               // 倍率（Chrome の上限は 16）
         mute: true,              // 広告中ミュート
-        notifySkip: true,        // スキップできるようになったら知らせる（YouTube は自動クリックを受け付けない）
+        clickSkip: true,         // 「スキップ」ボタンを自動クリック（YouTube に拒否されることがある）
+        skipDelaySec: 2,         // スキップボタンが出てから押すまでの待ち時間（秒）
         seekToEnd: false,        // 広告の末尾へシーク（強力だが検知されやすい）
         closeOverlay: true       // バナー広告を閉じる
       },
@@ -474,11 +477,12 @@ try {
   async function load() {
     const { settings } = await chrome.storage.sync.get('settings');
     const s = merge(DEFAULTS, settings || {});
-    // 設定の版が古い場合の移行（v1 → v2：YouTube の広告倍速は検知されやすいのでオフに戻す）
-    if (settings && settings.version !== undefined && settings.version < 2) {
-      s.youtube.ads.speedUp = false;
-      s.youtube.ads.seekToEnd = false;
-      if (s.youtube.ads.speed > 2) s.youtube.ads.speed = 2;
+    // v5 より前の設定：YouTube の広告は16倍速で流し、スキップボタンは2秒待って押す（以後は利用者の変更を尊重）
+    if (settings && !(settings.version >= 5)) {
+      s.youtube.ads.speedUp = true;
+      s.youtube.ads.speed = 16;
+      s.youtube.ads.clickSkip = true;
+      s.youtube.ads.skipDelaySec = 2;
     }
     s.version = DEFAULTS.version;
     if (g.CMS.setLang) g.CMS.setLang(s.ui.language);
@@ -661,7 +665,8 @@ try {
   const pendingKeys = {};                // 待ち時間中の種類（ボタンが作り直されても待ちを最初からやり直さない）
 
   CMS.trySkip = (el, o) => {
-    // o: { service, category, label, delaySec, video: () => HTMLVideoElement }
+    // o: { service, category, label, delaySec, video: () => HTMLVideoElement,
+    //      find: () => 今あるボタンの配列（待つ間に作り直される場合）, verify: () => 本当にスキップできたか }
     if (!CMS.visible(el)) return false;
     const key = `${o.service}:${o.category}`;
     const now = Date.now();
@@ -674,13 +679,23 @@ try {
     }
 
     const doClick = () => {
-      if (!el.isConnected) return;
+      const targets = o.find ? o.find() : (el.isConnected ? [el] : []);
+      if (!targets.length) return;
+      el = targets[0];
       const prev = clickState.get(el);
       const tries = prev && prev.tries ? prev.tries : 0;
       const v = o.video ? o.video() : null;
       const t0 = v ? v.currentTime : null;
-      CMS.click(el);
+      for (const b of targets) if (b.isConnected) CMS.click(b);
       clickState.set(el, { state: 'done', at: Date.now(), tries: tries + 1 });
+      if (o.verify) {                        // 結果を確かめてから通知・記録する
+        setTimeout(() => {
+          if (!o.verify()) return;
+          CMS.toast(CMS.t('{0}しました', CMS.t(o.label)));
+          CMS.stat(o.service, o.category, 0);
+        }, 1000);
+        return;
+      }
       if (tries > 0) return;                 // 再試行時は通知・統計なし
       CMS.toast(CMS.t('{0}しました', CMS.t(o.label)));
       CMS.log('click', o.category, el);
@@ -954,7 +969,7 @@ try {
 
 } catch (e) { window.__sfErrors.push('core: ' + (e && e.message)); }
 try {
-/* YouTube：広告の倍速・ミュート・スキップ、バナー広告、一時停止確認、SponsorBlock */
+/* iPhone 版専用（PC 版は cm-skipper/src/sites/youtube.js）。YouTube：広告の倍速・ミュート・スキップ、バナー広告、一時停止確認、SponsorBlock */
 (function () {
   'use strict';
   const CMS = globalThis.CMS;
@@ -976,37 +991,9 @@ try {
     outro: 'エンドカード', preview: '予告 / あらすじ', music_offtopic: '音楽以外の部分', filler: '余談'
   };
 
-  // スキップボタンのお知らせ（ボタンを枠で目立たせ、広告1つにつき1回だけ通知）
-  const isMobile = location.hostname === 'm.youtube.com';
-  let skip = { el: null, toast: null, seenAt: 0 };
-  function clearRing() {
-    if (skip.el) { skip.el.style.outline = ''; skip.el.style.outlineOffset = ''; }
-    skip.el = null;
-  }
-  function showSkip(el) {
-    skip.seenAt = Date.now();
-    if (skip.el !== el) {
-      clearRing();
-      skip.el = el;
-      el.style.outline = '3px solid #ffeb3b';
-      el.style.outlineOffset = '2px';
-    }
-    // Enter（テレビは決定ボタン）1回で本人が押せるように、ボタンを選択状態にする。文字入力中などは選択を奪わない
-    const a = document.activeElement;
-    if (!isMobile && (!a || a === document.body || a === getPlayer())) el.focus({ preventScroll: true });
-    const tv = window.SkipFlowNative;
-    if (tv && tv.skipReady && document.activeElement === el) tv.skipReady();
-    if (!skip.toast) {
-      skip.toast = CMS.toast(CMS.t(isMobile ? '広告をスキップできます。ボタンを押してください'
-        : tv ? '広告をスキップできます（決定ボタン）' : '広告をスキップできます（Enter キー）'), { duration: 5000 });
-    }
-  }
-  function hideSkip() {
-    if (skip.el && document.activeElement === skip.el) skip.el.blur();
-    clearRing();
-    if (skip.toast) { skip.toast.remove(); skip.toast = null; }
-  }
-
+  const SKIP_WAIT_MS = 500;                // ボタンが見えてから押すまでの待ち時間
+  const newSkip = () => ({ tries: 0, since: 0, seenAt: 0, clickedAt: 0, src: '' });
+  let skip = newSkip();                    // 今の広告で自動スキップを試した状況
   let lastSeekSrc = null;
   let sb = { videoId: null, catKey: '', segments: [], skipped: new Set() };
 
@@ -1066,7 +1053,7 @@ try {
 
   CMS.run((S) => {
     const s = S.youtube;
-    if (!S.enabled || !s.enabled) { speeder.exit(); hideSkip(); return; }
+    if (!S.enabled || !s.enabled) { speeder.exit(); return; }
     const player = getPlayer();
     const video = getVideo(player);
     if (!player || !video) return;
@@ -1083,7 +1070,8 @@ try {
     } else if (!isAd) {
       speeder.exit();
     }
-    if (!allowed || !s.ads.notifySkip) hideSkip();
+
+    if (!isAd) skip = newSkip();
 
     if (allowed) {
       if (s.ads.seekToEnd && isFinite(video.duration) && video.duration > 0 &&
@@ -1091,11 +1079,26 @@ try {
         lastSeekSrc = video.src;
         video.currentTime = video.duration - 0.1;
       }
-      // YouTube は拡張機能によるスキップボタンのクリックを受け付けないため、押さずに知らせるだけにする
-      if (s.ads.notifySkip) {
-        const el = CMS.visibleAll(SKIP_SEL, player)[0] || CMS.buttonsByText(player, S.keywords.adSkip)[0];
-        if (el) showSkip(el);
-        else if (Date.now() - skip.seenAt > 1000) hideSkip();   // 作り直しの一瞬の消滅では知らせ直さない
+      if (s.ads.clickSkip) {
+        const find = () => {
+          const p = getPlayer();
+          if (!p || !(p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting') || CMS.anyVisible(custom.adIndicator))) return [];
+          return [...new Set([...CMS.visibleAll(SKIP_SEL, p), ...CMS.buttonsByText(p, S.keywords.adSkip)])];
+        };
+        const el = find()[0];
+        const now = Date.now();
+        if (skip.src !== video.currentSrc) { skip = newSkip(); skip.src = video.currentSrc; }  // 次の広告に変わった
+        if (el) {
+          if (!skip.since) skip.since = now;
+          skip.seenAt = now;
+          // 1つの広告で3回まで。2.5秒以上あけて試す
+          if (now - skip.since >= SKIP_WAIT_MS && skip.tries < 3 && now - skip.clickedAt >= 2500) {
+            if (CMS.trySkip(el, { service: 'youtube', category: 'adSkip', label: '広告をスキップ', video: () => video, find, verify: () => !find().length })) {
+              skip.tries++;
+              skip.clickedAt = now;
+            }
+          }
+        } else if (now - skip.seenAt > 1000) { skip = newSkip(); skip.src = video.currentSrc; }
       }
     }
 
@@ -1260,7 +1263,7 @@ try {
       check('youtube.ads.speedUp', '広告を倍速で再生する'),
       choose('youtube.ads.speed', '広告の再生速度', [[2, '2x'], [4, '4x'], [8, '8x'], [16, '16x']], true),
       check('youtube.ads.mute', '広告中はミュート'),
-      check('youtube.ads.notifySkip', 'スキップできるようになったら知らせる'),
+      check('youtube.ads.clickSkip', '「スキップ」ボタンを自動で押す'),
       el('h3', null, t('再生速度')),
       check('speed.remember', '好みの速度を記憶して維持'),
       choose('speed.step', '1回で変わる幅', [[0.1, '0.1'], [0.25, '0.25'], [0.5, '0.5']], true),
